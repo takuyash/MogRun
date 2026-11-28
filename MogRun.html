@@ -37,10 +37,15 @@
     box-shadow:0 8px 24px rgba(0,0,0,0.2);
     border:4px solid #fff;
     touch-action:none; /* ゲーム領域ではスクロール・ズームを無効化 */
+    /* canvas と overlay を同じマスに重ねる。メニューが canvas より高いときは枠ごと伸びて見切れない */
+    display:grid;
   }
-  canvas { display:block; width:100%; height:auto; background:#cdefff; }
+  canvas {
+    display:block; width:100%; height:auto; background:#cdefff;
+    grid-area:1/1; align-self:stretch; object-fit:cover;
+  }
   #overlay {
-    position:absolute; inset:0;
+    position:relative; grid-area:1/1;
     display:flex; flex-direction:column; align-items:center; justify-content:center;
     background:rgba(255,255,255,0.85);
     text-align:center;
