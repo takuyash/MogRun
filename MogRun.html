@@ -76,6 +76,8 @@
   button.sea:active { box-shadow:0 2px 0 #0d8a80; }
   button.snow { background:#6fb3e0; box-shadow:0 4px 0 #4a8cbc; }
   button.snow:active { box-shadow:0 2px 0 #4a8cbc; }
+  button.space { background:#3b2f8f; box-shadow:0 4px 0 #241b63; }
+  button.space:active { box-shadow:0 2px 0 #241b63; }
   .btnrow { display:flex; gap:12px; flex-wrap:wrap; justify-content:center; margin-top:14px; }
   #hint { margin-top:10px; color:#777; font-size:14px; text-align:center; }
   #rotate { display:none; margin-top:8px; color:#ff8fab; font-size:14px; font-weight:bold; text-align:center; }
@@ -85,6 +87,7 @@
   #wrap.sky #score, #wrap.sky #stage { color:#fff; text-shadow:1px 1px 0 rgba(0,80,150,0.75); }
   #wrap.sea #score, #wrap.sea #stage { color:#eafcff; text-shadow:1px 1px 0 rgba(0,40,90,0.85); }
   #wrap.snow #score, #wrap.snow #stage { color:#2f5f8a; text-shadow:1px 1px 0 #fff; }
+  #wrap.space #score, #wrap.space #stage { color:#ece8ff; text-shadow:1px 1px 0 #000; }
 
   #dashBtn {
     position:absolute;
@@ -170,14 +173,15 @@ const jetFillEl = document.getElementById('jetFill');
 const stageEl = document.getElementById('stage');
 
 // ---------- ステージ設定 ----------
-// 自動ステージ進行：草原 → 洞窟 → 空 → 海底 → 雪山。各ステージに入ってから dist 点進むと入り口が現れる
+// 自動ステージ進行：草原 → 洞窟 → 空 → 海底 → 雪山 → 宇宙。各ステージに入ってから dist 点進むと入り口が現れる
 // 自動で進ませたくない場合は AUTO_ADVANCE を false にする
 const AUTO_ADVANCE = true;
 const ADVANCE = {
   meadow: { to:'cave', dist:400 },
   cave:   { to:'sky',  dist:500 },
   sky:    { to:'sea',  dist:500 },
-  sea:    { to:'snow', dist:500 }
+  sea:    { to:'snow', dist:500 },
+  snow:   { to:'space', dist:500 }
 };
 const BANNER_FRAMES = 110;
 const STAGE_INFO = {
@@ -188,12 +192,19 @@ const STAGE_INFO = {
 STAGE_INFO.sky = { label:'STAGE 3 空', banner:'STAGE 3  空', icon:'☁️', name:'空' };
 STAGE_INFO.sea = { label:'STAGE 4 海底', banner:'STAGE 4  海底', icon:'🌊', name:'海底' };
 STAGE_INFO.snow = { label:'STAGE 5 雪山', banner:'STAGE 5  雪山', icon:'⛄', name:'雪山' };
-// 穴の出やすさ（ステージ別の倍率）。海底の穴は「海溝」、雪山の穴は「氷の割れ目」
+STAGE_INFO.space = { label:'STAGE 6 宇宙', banner:'STAGE 6  宇宙', icon:'🚀', name:'宇宙' };
+// 穴の出やすさ（ステージ別の倍率）。海底の穴は「海溝」、雪山の穴は「氷の割れ目」、宇宙の穴は「月の裂け目」
 STAGE_INFO.meadow.gapMul = 1;
 STAGE_INFO.cave.gapMul = 2;
 STAGE_INFO.sky.gapMul = 1.5;
 STAGE_INFO.sea.gapMul = 1.5;
 STAGE_INFO.snow.gapMul = 1.3;
+STAGE_INFO.space.gapMul = 1.6;
+
+// 宇宙（月面）は重力が弱い：重力とジャンプ力の倍率。ふわっと長く飛ぶけど高さはほぼ同じ
+const SPACE_GRAVITY = 0.62;
+const SPACE_JUMP = 0.8;
+function gravityNow(){ return cat.gravity * (stageKey === 'space' ? SPACE_GRAVITY : 1); }
 
 // ---------- レベル（難易度）設定 ----------
 // baseSpeed/accel   : 走る速さの初期値と、スコアに応じた加速の強さ
@@ -230,7 +241,7 @@ const LEVELS = {
 const CAVE_CRYSTALS = ['#7de3ff', '#ff8ad8', '#b69cff'];
 // 洞窟の障害物は先端がとがっているので、当たり判定を少し内側にする（0.22 = 左右22%ずつ）
 const HIT_INSET = { stalagmite: 0.22, crystal: 0.1, stormcloud: 0.1, tornado: 0.15, urchin: 0.15, coral: 0.12,
-                    snowman: 0.15, iceblock: 0.05, snowball: 0.14 };
+                    snowman: 0.15, iceblock: 0.05, snowball: 0.14, moonrock: 0.12, ufo: 0.1 };
 // 雪玉がころがってくる速さ（レベルで変わる）。前の障害物とこれ以上近いときは雪玉を出さない
 const SNOWBALL_VX = { easy: 1.0, normal: 1.5, hard: 2.0 };
 const SNOWBALL_MIN_GAP = 420;
@@ -247,6 +258,10 @@ LEVELS.hard.desc.sea = 'はやい・海溝おおめ';
 LEVELS.easy.desc.snow = 'ゆっくり・雪玉のろのろ';
 LEVELS.normal.desc.snow = 'ふつうの速さ';
 LEVELS.hard.desc.snow = 'はやい・雪玉びゅんびゅん';
+
+LEVELS.easy.desc.space = 'ゆっくり・裂け目すくなめ';
+LEVELS.normal.desc.space = 'ふつうの速さ';
+LEVELS.hard.desc.space = 'はやい・裂け目おおめ';
 
 let stageKey = 'meadow';   // いま遊んでいるステージ
 let startStage = 'meadow'; // 「もういちど」で戻るステージ
@@ -275,6 +290,7 @@ const MENU_HTML =
     '<button data-stage="sky" class="sky">☁️ 空<small>雲の上をかけぬけろ</small></button>' +
     '<button data-stage="sea" class="sea">🌊 海底<small>海の底で真珠あつめ</small></button>' +
     '<button data-stage="snow" class="snow">⛄ 雪山<small>ころがる雪玉に注意</small></button>' +
+    '<button data-stage="space" class="space">🚀 宇宙<small>ふわふわ低重力</small></button>' +
   '</div>';
 
 let state = 'ready'; // ready, playing, over
@@ -419,6 +435,7 @@ function applyStageUI(){
   wrap.classList.toggle('sky', stageKey === 'sky');
   wrap.classList.toggle('sea', stageKey === 'sea');
   wrap.classList.toggle('snow', stageKey === 'snow');
+  wrap.classList.toggle('space', stageKey === 'space');
 }
 
 function showBanner(){
@@ -466,7 +483,7 @@ function jump(){
   }
   if(state === 'over'){ return; }
   if(cat.onGround){
-    cat.vy = cat.jumpPower;
+    cat.vy = cat.jumpPower * (stageKey === 'space' ? SPACE_JUMP : 1);
     cat.onGround = false;
   }
 }
@@ -522,7 +539,7 @@ function enterStage(to){
   stageStartScore = score;
   gate = null;
   fade = 1;
-  fadeColor = (to === 'sky') ? '255,255,255' : (to === 'sea') ? '30,120,200' : (to === 'snow') ? '235,245,255' : '0,0,0';
+  fadeColor = (to === 'sky') ? '255,255,255' : (to === 'sea') ? '30,120,200' : (to === 'snow') ? '235,245,255' : (to === 'space') ? '8,6,30' : '0,0,0';
   nextSpawnDist = 320;
   applyStageUI();
   showBanner();
@@ -588,6 +605,20 @@ function spawnObstacle(){
     } else {
       const h = 24 + Math.random()*12;
       o = {worldX, w: 28+Math.random()*12, h, type:'iceblock', baseH};
+    }
+    obstacles.push(o);
+    if(Math.random() < LEVELS[levelKey].gemChance) spawnGems(worldX + o.w + 40);
+    return;
+  }
+
+  if(stageKey === 'space'){
+    let o;
+    if(Math.random() < 0.55){
+      const h = 24 + Math.random()*16;
+      o = {worldX, w: 32+Math.random()*14, h, type:'moonrock', baseH};
+    } else {
+      const h = 30 + Math.random()*8;
+      o = {worldX, w: 40+Math.random()*8, h, type:'ufo', baseH};
     }
     obstacles.push(o);
     if(Math.random() < LEVELS[levelKey].gemChance) spawnGems(worldX + o.w + 40);
@@ -686,16 +717,17 @@ function update(){
     }
   } else {
     // 空中で噴射中はふわっと浮いて、長く飛べる
+    const grav = gravityNow();
     if(cat.boosting && !cat.falling){
-      cat.vy = Math.min(cat.vy + cat.gravity*0.3, 1.2);
+      cat.vy = Math.min(cat.vy + grav*0.3, 1.2);
     } else {
-      cat.vy += cat.gravity;
+      cat.vy += grav;
     }
     cat.y += cat.vy;
 
     if(cat.falling){
       // 水/穴に落下確定。そのまま沈んでゲームオーバー
-      if(cat.y > (stageKey === 'sky' ? H + 60 : groundY + 45)){
+      if(cat.y > ((stageKey === 'sky' || stageKey === 'space') ? H + 60 : groundY + 45)){
         gameOver();
         return;
       }
@@ -773,6 +805,7 @@ function drawBackground(){
   if(stageKey === 'sky'){ drawSkyBackground(); return; }
   if(stageKey === 'sea'){ drawSeaBackground(); return; }
   if(stageKey === 'snow'){ drawSnowBackground(); return; }
+  if(stageKey === 'space'){ drawSpaceBackground(); return; }
   ctx.clearRect(0,0,W,H);
   ctx.fillStyle = 'rgba(255,255,255,0.8)';
   for(let i=0;i<3;i++){
@@ -872,6 +905,7 @@ function drawGround(){
   if(stageKey === 'sky'){ drawSkyGround(); return; }
   if(stageKey === 'sea'){ drawSeaGround(); return; }
   if(stageKey === 'snow'){ drawSnowGround(); return; }
+  if(stageKey === 'space'){ drawSpaceGround(); return; }
   const cave = stageKey === 'cave';
   let caveGrad = null;
   if(cave){
@@ -994,6 +1028,7 @@ function drawGate(){
   if(gate.to === 'sky'){ drawPortal(sx, w, base); return; }
   if(gate.to === 'sea'){ drawSeaPortal(sx, w, base); return; }
   if(gate.to === 'snow'){ drawSnowPortal(sx, w, base); return; }
+  if(gate.to === 'space'){ drawSpacePortal(sx, w, base); return; }
   const top = base - 150;
 
   // 岩のかたまり
@@ -2076,6 +2111,369 @@ function drawSnowflake(cx, cy, s){
   ctx.restore();
 }
 
+// ---------- 描画：宇宙ステージ ----------
+function drawSpaceBackground(){
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#05061a');
+  g.addColorStop(0.6, '#140f3a');
+  g.addColorStop(1, '#2a1d5c');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  // 天の川っぽいもや
+  const mw = ctx.createLinearGradient(0, 40, W, 180);
+  mw.addColorStop(0, 'rgba(180,140,255,0)');
+  mw.addColorStop(0.5, 'rgba(180,140,255,0.12)');
+  mw.addColorStop(1, 'rgba(120,200,255,0)');
+  ctx.fillStyle = mw;
+  ctx.fillRect(0, 0, W, H);
+
+  // またたく星（3層の視差）
+  drawStarField(0.03, 60, 1, 1.0);
+  drawStarField(0.08, 35, 9, 1.5);
+  drawStarField(0.15, 15, 23, 2.1);
+
+  drawEarth();
+  drawRingPlanet();
+  drawShootingStar();
+}
+
+function drawStarField(sp, n, seed, size){
+  const span = W + 40;
+  for(let i = 0; i < n; i++){
+    const raw = hash(i*3 + seed)*span - scrollX*sp;
+    const x = ((raw % span) + span) % span - 20;
+    const y = hash(i*5 + seed + 1)*(groundY + 10);
+    const tw = 0.55 + 0.45*Math.sin(frame*0.06 + i*1.7 + seed);
+    ctx.fillStyle = `rgba(255,255,255,${(0.35 + 0.6*tw).toFixed(3)})`;
+    const s = size*(0.6 + 0.4*tw);
+    ctx.fillRect(x - s/2, y - s/2, s, s);
+  }
+}
+
+// 遠くにうかぶ地球
+function drawEarth(){
+  const span = W + 400;
+  const x = W + 120 - ((scrollX*0.02 + 260) % span);
+  const y = 70, r = 34;
+  const gl = ctx.createRadialGradient(x, y, r*0.8, x, y, r*1.7);
+  gl.addColorStop(0, 'rgba(120,190,255,0.35)');
+  gl.addColorStop(1, 'rgba(120,190,255,0)');
+  ctx.fillStyle = gl;
+  ctx.beginPath(); ctx.arc(x, y, r*1.7, 0, Math.PI*2); ctx.fill();
+  ctx.save();
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2); ctx.clip();
+  ctx.fillStyle = '#2f7fd8';
+  ctx.fillRect(x - r, y - r, r*2, r*2);
+  // 陸（ゆっくり回る）
+  ctx.fillStyle = '#5cc56a';
+  const rot = (frame*0.15) % (r*4);
+  for(const [dx, dy, rx, ry] of [[-10,-8,12,8],[14,6,9,12],[-4,16,10,5],[30,-14,8,6]]){
+    const px = x - r*2 + ((dx + rot + r*2) % (r*4));
+    ctx.beginPath(); ctx.ellipse(px, y + dy, rx, ry, 0.3, 0, Math.PI*2); ctx.fill();
+  }
+  // 雲
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.beginPath(); ctx.ellipse(x - 6, y - 18, 14, 3, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(x + 10, y + 22, 12, 2.5, 0, 0, Math.PI*2); ctx.fill();
+  // 夜側のかげ
+  ctx.fillStyle = 'rgba(5,6,26,0.45)';
+  ctx.beginPath(); ctx.arc(x + r*0.55, y + r*0.3, r, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+// 輪のある惑星
+function drawRingPlanet(){
+  const span = W + 500;
+  const x = W + 150 - ((scrollX*0.05 + 30) % span);
+  const y = 135, r = 18;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-0.35);
+  // 輪のうしろ側
+  ctx.strokeStyle = 'rgba(255,214,140,0.55)';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.ellipse(0, 0, r*1.9, r*0.5, 0, Math.PI, Math.PI*2); ctx.stroke();
+  // 本体
+  const pg = ctx.createLinearGradient(0, -r, 0, r);
+  pg.addColorStop(0, '#f2b26b');
+  pg.addColorStop(1, '#b8673a');
+  ctx.fillStyle = pg;
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,240,210,0.35)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-r*0.9, -r*0.3); ctx.lineTo(r*0.9, -r*0.3); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-r*0.8, r*0.45); ctx.lineTo(r*0.8, r*0.45); ctx.stroke();
+  // 輪の手前側
+  ctx.strokeStyle = 'rgba(255,214,140,0.85)';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.ellipse(0, 0, r*1.9, r*0.5, 0, 0, Math.PI); ctx.stroke();
+  ctx.restore();
+}
+
+// ときどき流れ星
+function drawShootingStar(){
+  const period = 260;
+  const t = frame % period;
+  if(t > 40) return;
+  const lap = Math.floor(frame/period);
+  const x0 = 200 + hash(lap*7 + 3)*500, y0 = 20 + hash(lap*11 + 5)*60;
+  const p = t/40;
+  const x = x0 - p*180, y = y0 + p*70;
+  const a = 1 - p;
+  const tg = ctx.createLinearGradient(x, y, x + 50, y - 20);
+  tg.addColorStop(0, `rgba(255,255,255,${a.toFixed(3)})`);
+  tg.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.strokeStyle = tg;
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 50, y - 20); ctx.stroke();
+}
+
+function drawSpaceGround(){
+  const grad = ctx.createLinearGradient(0, groundY - maxHill, 0, H);
+  grad.addColorStop(0, '#d9d5e6');
+  grad.addColorStop(1, '#8a85a3');
+
+  for(const seg of terrainSegments){
+    const sx0 = seg.x0 - scrollX, sx1 = seg.x1 - scrollX;
+    if(sx1 < -20 || sx0 > W+20) continue;
+    const cx0 = Math.max(sx0, 0), cx1 = Math.min(sx1, W);
+    const totalLen = seg.x1 - seg.x0;
+
+    if(seg.gap){
+      // 月の裂け目（下は宇宙空間）
+      ctx.fillStyle = '#05061a';
+      ctx.fillRect(cx0, groundY, cx1-cx0, H-groundY);
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      for(let k = 0; k < 4; k++){
+        const bx = seg.x0 + hash(seg.x0*0.19 + k)*totalLen - scrollX;
+        if(bx < sx0 + 4 || bx > sx1 - 4) continue;
+        const by = groundY + 14 + hash(seg.x0 + k*5)*(H - groundY - 20);
+        const s = 1 + 0.8*Math.sin(frame*0.1 + k);
+        ctx.fillRect(bx - s/2, by - s/2, s, s);
+      }
+      // ふちのでこぼこした岩
+      ctx.fillStyle = '#9a95b3';
+      for(const ex of [sx0, sx1]){
+        ctx.beginPath(); ctx.ellipse(ex, groundY + 2, 5, 9, 0, 0, Math.PI*2); ctx.fill();
+      }
+      continue;
+    }
+
+    const yAt = (sx) => {
+      const wx = sx + scrollX;
+      const t = (wx - seg.x0) / totalLen;
+      return groundY - (seg.h0 + (seg.h1 - seg.h0)*t);
+    };
+    const cy0 = yAt(cx0), cy1 = yAt(cx1);
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(cx0, cy0);
+    ctx.lineTo(cx1, cy1);
+    ctx.lineTo(cx1, H);
+    ctx.lineTo(cx0, H);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#f1eefa';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx0, cy0);
+    ctx.lineTo(cx1, cy1);
+    ctx.stroke();
+  }
+
+  // クレーターと小石
+  const startOffset = ((scrollX % 40) + 40) % 40;
+  for(let sx = -startOffset; sx < W; sx += 40){
+    const wx = sx + scrollX;
+    if(isGapAt(wx) || isGapAt(wx + 30)) continue;
+    const y = groundY - getHeightAt(wx);
+    const idx = Math.round(wx/40);
+    const r = hash(idx*3 + 6);
+    if(r < 0.4){
+      const cr = 6 + hash(idx*5)*6;
+      const cy = y + 14 + hash(idx)*10;
+      ctx.fillStyle = '#7d7896';
+      ctx.beginPath(); ctx.ellipse(sx + 16, cy, cr, cr*0.4, 0, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#a6a1bd';
+      ctx.beginPath(); ctx.ellipse(sx + 16, cy + cr*0.12, cr*0.8, cr*0.28, 0, 0, Math.PI*2); ctx.fill();
+    } else if(r < 0.65){
+      ctx.fillStyle = '#b3aec8';
+      ctx.beginPath(); ctx.ellipse(sx + 10, y + 10, 4, 2.2, 0, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(sx + 22, y + 13, 2.5, 1.5, 0, 0, Math.PI*2); ctx.fill();
+    }
+  }
+}
+
+// 手前のうすい星くず
+function drawSpaceForeground(){
+  ctx.fillStyle = 'rgba(200,190,255,0.5)';
+  const span = W + 40;
+  for(let i = 0; i < 10; i++){
+    const raw = hash(i*7 + 81)*span - scrollX*1.4;
+    const x = ((raw % span) + span) % span - 20;
+    const y = 20 + hash(i*13 + 82)*180;
+    ctx.fillRect(x, y, 6, 1.2);
+  }
+}
+
+// 雪山 → 宇宙 のゲート（星空の輪）
+function drawSpacePortal(sx, w, base){
+  const cx = sx + w/2, cy = base - 62;
+  const gl = ctx.createRadialGradient(cx, cy, 10, cx, cy, 95);
+  gl.addColorStop(0, 'rgba(190,150,255,0.8)');
+  gl.addColorStop(0.45, 'rgba(110,80,220,0.4)');
+  gl.addColorStop(1, 'rgba(110,80,220,0)');
+  ctx.fillStyle = gl;
+  ctx.beginPath(); ctx.arc(cx, cy, 95, 0, Math.PI*2); ctx.fill();
+  // 中：星空と惑星
+  ctx.save();
+  ctx.beginPath(); ctx.ellipse(cx, cy, 31, 55, 0, 0, Math.PI*2); ctx.clip();
+  const ig = ctx.createLinearGradient(0, cy-55, 0, cy+55);
+  ig.addColorStop(0, '#05061a');
+  ig.addColorStop(1, '#2a1d5c');
+  ctx.fillStyle = ig;
+  ctx.fillRect(cx-32, cy-56, 64, 112);
+  for(let k = 0; k < 14; k++){
+    const fx = cx - 28 + hash(k*5 + 7)*56;
+    const fy = cy - 52 + hash(k*3 + 2)*104;
+    const tw = 0.5 + 0.5*Math.sin(frame*0.12 + k);
+    ctx.fillStyle = `rgba(255,255,255,${(0.4 + 0.6*tw).toFixed(3)})`;
+    ctx.fillRect(fx, fy, 1.8, 1.8);
+  }
+  ctx.fillStyle = '#f2b26b';
+  ctx.beginPath(); ctx.arc(cx + 6, cy + 14, 11, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,214,140,0.9)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.ellipse(cx + 6, cy + 14, 20, 5, -0.35, 0, Math.PI*2); ctx.stroke();
+  ctx.restore();
+  // 輪
+  ctx.strokeStyle = '#e6dcff';
+  ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.ellipse(cx, cy, 34, 58, 0, 0, Math.PI*2); ctx.stroke();
+  ctx.strokeStyle = '#8a6cff';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+  // 輪のまわりをまわる星
+  for(let k = 0; k < 3; k++){
+    const a = frame*0.03 + k*Math.PI*2/3;
+    drawStar(cx + Math.cos(a)*40, cy + Math.sin(a)*64, 5);
+  }
+  // 看板
+  ctx.fillStyle = '#b8895a';
+  roundRect(cx-27, cy-92, 54, 22, 5);
+  ctx.fill();
+  ctx.strokeStyle = '#7d5a35';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = '#fff6e0';
+  ctx.font = 'bold 14px "Hiragino Maru Gothic ProN","Comic Sans MS",sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('宇宙へ', cx, cy-80.5);
+  ctx.textAlign = 'start';
+  ctx.textBaseline = 'alphabetic';
+}
+
+function drawMoonrock(sx, top, o){
+  const by = top + o.h + 4;
+  ctx.fillStyle = '#9d98b5';
+  ctx.strokeStyle = '#4e4a66';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(sx, by);
+  ctx.quadraticCurveTo(sx - 2, top + o.h*0.35, sx + o.w*0.3, top + o.h*0.1);
+  ctx.quadraticCurveTo(sx + o.w*0.55, top - 3, sx + o.w*0.78, top + o.h*0.2);
+  ctx.quadraticCurveTo(sx + o.w + 3, top + o.h*0.45, sx + o.w, by);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  // 影
+  ctx.fillStyle = '#7f7a99';
+  ctx.beginPath();
+  ctx.moveTo(sx + o.w*0.6, by);
+  ctx.quadraticCurveTo(sx + o.w*0.85, top + o.h*0.5, sx + o.w*0.78, top + o.h*0.22);
+  ctx.quadraticCurveTo(sx + o.w + 2, top + o.h*0.45, sx + o.w - 1, by);
+  ctx.closePath();
+  ctx.fill();
+  // 小さなクレーター
+  ctx.fillStyle = '#6e6a88';
+  ctx.beginPath(); ctx.ellipse(sx + o.w*0.32, top + o.h*0.45, o.w*0.1, o.h*0.08, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(sx + o.w*0.55, top + o.h*0.7, o.w*0.07, o.h*0.06, 0, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.beginPath(); ctx.ellipse(sx + o.w*0.36, top + o.h*0.2, o.w*0.12, o.h*0.06, -0.3, 0, Math.PI*2); ctx.fill();
+}
+
+function drawUfo(sx, top, o){
+  const bob = Math.sin(frame*0.08 + o.worldX)*2;
+  const cx = sx + o.w/2;
+  const by = top + o.h + 4;
+  const sy = top + o.h*0.45 + bob; // 円盤の中心
+  // 吸いこみビーム
+  const bg = ctx.createLinearGradient(0, sy, 0, by);
+  bg.addColorStop(0, 'rgba(150,255,170,0.55)');
+  bg.addColorStop(1, 'rgba(150,255,170,0.12)');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.moveTo(cx - o.w*0.18, sy + 3);
+  ctx.lineTo(cx + o.w*0.18, sy + 3);
+  ctx.lineTo(cx + o.w*0.42, by);
+  ctx.lineTo(cx - o.w*0.42, by);
+  ctx.closePath();
+  ctx.fill();
+  // ドーム
+  ctx.fillStyle = 'rgba(170,235,255,0.75)';
+  ctx.strokeStyle = '#3a4a6a';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.arc(cx, sy - 2, o.w*0.22, Math.PI, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+  // 中のうちゅうじん
+  ctx.fillStyle = '#7ee08a';
+  ctx.beginPath(); ctx.arc(cx, sy - 4, o.w*0.1, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#1e2a3a';
+  ctx.beginPath(); ctx.arc(cx - o.w*0.04, sy - 5, 1.3, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx + o.w*0.04, sy - 5, 1.3, 0, Math.PI*2); ctx.fill();
+  // 円盤
+  ctx.fillStyle = '#b9c0cf';
+  ctx.strokeStyle = '#3a4a6a';
+  ctx.beginPath(); ctx.ellipse(cx, sy, o.w*0.5, o.h*0.17, 0, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#8b93a6';
+  ctx.beginPath(); ctx.ellipse(cx, sy + o.h*0.06, o.w*0.36, o.h*0.07, 0, 0, Math.PI); ctx.fill();
+  // ちかちかライト
+  const cols = ['#ff5d73', '#ffd84a', '#5ce1ff'];
+  for(let k = 0; k < 5; k++){
+    const on = (Math.floor(frame/6) + k) % 3;
+    ctx.fillStyle = cols[on];
+    const lx = cx - o.w*0.36 + k*o.w*0.18;
+    ctx.beginPath(); ctx.arc(lx, sy + 0.5, 1.8, 0, Math.PI*2); ctx.fill();
+  }
+}
+
+// 宇宙の宝石：小さな輪つき惑星
+function drawPlanetGem(cx, cy, s){
+  ctx.fillStyle = 'rgba(190,160,255,0.3)';
+  ctx.beginPath(); ctx.arc(cx, cy, s*1.7, 0, Math.PI*2); ctx.fill();
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.4);
+  ctx.strokeStyle = '#ffd84a';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.ellipse(0, 0, s*1.25, s*0.38, 0, Math.PI, Math.PI*2); ctx.stroke();
+  const pg = ctx.createRadialGradient(-s*0.25, -s*0.25, s*0.1, 0, 0, s*0.75);
+  pg.addColorStop(0, '#ffd6f5');
+  pg.addColorStop(1, '#b06cff');
+  ctx.fillStyle = pg;
+  ctx.strokeStyle = '#5a2fa0';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath(); ctx.arc(0, 0, s*0.68, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = '#ffd84a';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.ellipse(0, 0, s*1.25, s*0.38, 0, 0, Math.PI); ctx.stroke();
+  ctx.restore();
+}
+
 // ---------- 描画：障害物・宝石 ----------
 function drawObstacles(){
   for(const o of obstacles){
@@ -2124,6 +2522,10 @@ function drawObstacles(){
       drawIceBlock(sx, top, o);
     } else if(o.type === 'snowball'){
       drawSnowball(sx, top, o);
+    } else if(o.type === 'moonrock'){
+      drawMoonrock(sx, top, o);
+    } else if(o.type === 'ufo'){
+      drawUfo(sx, top, o);
     }
   }
 }
@@ -2207,6 +2609,7 @@ function drawGems(){
     if(stageKey === 'sky'){ drawStar(sx, y, s); continue; }
     if(stageKey === 'sea'){ drawPearl(sx, y, s); continue; }
     if(stageKey === 'snow'){ drawSnowflake(sx, y, s); continue; }
+    if(stageKey === 'space'){ drawPlanetGem(sx, y, s); continue; }
     ctx.fillStyle = '#ffd84a';
     ctx.strokeStyle = '#b57a00';
     ctx.lineWidth = 1.2;
@@ -2561,6 +2964,38 @@ function drawCat(){
     ctx.stroke();
   }
 
+  // 宇宙ではガラスの宇宙ヘルメット（アンテナつき）
+  if(stageKey === 'space'){
+    const hcx = headCx + headR*0.25, hcy = headCy - headR*0.05, hr = headR*1.55;
+    // アンテナ
+    ctx.strokeStyle = '#9aa3b5';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(hcx - hr*0.45, hcy - hr*0.85);
+    ctx.lineTo(hcx - hr*0.6, hcy - hr*1.25);
+    ctx.stroke();
+    const blink = Math.floor(frame/15) % 2 === 0;
+    ctx.fillStyle = blink ? '#ff4d6d' : '#ffb3c1';
+    ctx.beginPath(); ctx.arc(hcx - hr*0.6, hcy - hr*1.25, 2.4, 0, Math.PI*2); ctx.fill();
+    // ガラス
+    ctx.fillStyle = 'rgba(190,225,255,0.22)';
+    ctx.strokeStyle = 'rgba(230,245,255,0.9)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(hcx, hcy, hr, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+    // 首のリング
+    ctx.fillStyle = '#d7dbe6';
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 1;
+    roundRect(hcx - hr*0.75, hcy + hr*0.78, hr*1.5, 5, 2.5);
+    ctx.fill();
+    ctx.stroke();
+    // 光の反射
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(hcx, hcy, hr*0.78, Math.PI*1.15, Math.PI*1.45); ctx.stroke();
+  }
+
   ctx.restore();
 
   lamp.x = x + headCx + headR*0.8;
@@ -2704,6 +3139,7 @@ function draw(){
   if(stageKey === 'sky') drawWindStreaks();
   if(stageKey === 'sea') drawSeaForeground();
   if(stageKey === 'snow') drawSnowForeground();
+  if(stageKey === 'space') drawSpaceForeground();
   if(stageKey === 'cave') drawCaveLighting();
   drawEffects();
 }
